@@ -2,8 +2,10 @@
 namespace ParagonIE\CipherSweet\Tests;
 
 use Exception;
+use ParagonIE\CipherSweet\AAD;
 use ParagonIE\CipherSweet\BlindIndex;
 use ParagonIE\CipherSweet\CipherSweet;
+use ParagonIE\CipherSweet\EncryptedField;
 use ParagonIE\CipherSweet\EncryptedMultiRows;
 use ParagonIE\CipherSweet\EncryptedRow;
 use ParagonIE\CipherSweet\Exception\ArrayKeyException;
@@ -111,6 +113,7 @@ class EncryptedMultiRowsTest extends TestCase
      * @throws CipherSweetException
      * @throws CryptoOperationException
      * @throws RandomException
+     * @throws Exception
      */
     public function testCompoundIndexFactoryDefaults(): void
     {
@@ -134,6 +137,7 @@ class EncryptedMultiRowsTest extends TestCase
      * @throws CipherSweetException
      * @throws CryptoOperationException
      * @throws RandomException
+     * @throws Exception
      */
     public function testCompoundIndexFactoryConfiguration(): void
     {
@@ -183,6 +187,9 @@ class EncryptedMultiRowsTest extends TestCase
         $this->boringRandom = $this->createBoringEngine();
     }
 
+    /**
+     * @throws Exception
+     */
     public function testFlatInherits(): void
     {
         if (empty($this->fipsEngine)) {
@@ -203,6 +210,9 @@ class EncryptedMultiRowsTest extends TestCase
         }
     }
 
+    /**
+     * @throws Exception
+     */
     public function testEncryptedMultiRowsSetup(): void
     {
         if (empty($this->fipsEngine)) {
@@ -238,6 +248,7 @@ class EncryptedMultiRowsTest extends TestCase
      * @return EncryptedMultiRows
      * @throws CipherSweetException
      * @throws JsonMapException
+     * @throws Exception
      */
     public function getMultiRows(?CipherSweet $engine = null): EncryptedMultiRows
     {
@@ -275,6 +286,7 @@ class EncryptedMultiRowsTest extends TestCase
      * @throws CryptoOperationException
      * @throws CipherSweetException
      * @throws SodiumException
+     * @throws Exception
      */
     public function testUsage(): void
     {
@@ -358,6 +370,7 @@ class EncryptedMultiRowsTest extends TestCase
      * @throws CryptoOperationException
      * @throws CipherSweetException
      * @throws SodiumException
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testXAllEngines(?CipherSweet $engine = null): void
@@ -402,6 +415,7 @@ class EncryptedMultiRowsTest extends TestCase
     /**
      * @throws CryptoOperationException
      * @throws RandomException
+     * @throws Exception
      */
     public static function engineProvider(): array
     {
@@ -421,6 +435,7 @@ class EncryptedMultiRowsTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testFieldsAreNotSwappable(CipherSweet $engine): void
@@ -453,6 +468,7 @@ class EncryptedMultiRowsTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testOptionalFields(CipherSweet $engine): void
@@ -476,7 +492,81 @@ class EncryptedMultiRowsTest extends TestCase
     }
 
     /**
+     * @throws Exception
+     */
+    public function testAutomaticBindingIsIndependentOfRegistrationOrder(): void
+    {
+        $engine = self::createBoringEngine();
+        $early = (new EncryptedMultiRows($engine, autoBindContext: true))
+            ->setPrimaryKeyColumnName('records', 'id')
+            ->addTextField('records', 'secret', 'tenant_id');
+        $late = (new EncryptedMultiRows($engine))
+            ->addTextField('records', 'secret')
+            ->setAutoBindContext(true)
+            ->setPrimaryKeyColumnName('records', 'id')
+            ->setAadSourceField('records', 'secret', 'tenant_id');
+        $row = $late->getEncryptedRowObjectForTable('records');
+        $source = $row->getAADSource('secret');
+        $this->assertSame(['table=records;field=secret'], $source->getLiterals());
+        $this->assertSame(['tenant_id', 'id'], $source->getFieldNames());
+
+        $plain = ['records' => ['id' => 0, 'tenant_id' => 10, 'secret' => 'message']];
+        [$encrypted] = $late->prepareForStorage($plain);
+        $this->assertSame($plain, $early->decryptManyRows($encrypted));
+        $this->assertSame($plain, $late->decryptManyRows($early->encryptManyRows($plain)));
+
+        // Match the original encoding of a fully configured field, including the table and column.
+        $field = new EncryptedField($engine, 'records', 'secret');
+        $aad = new AAD(['id', 'tenant_id'], ['table=records;field=secret']);
+        $this->assertSame(
+            'message',
+            $field->decryptValue($encrypted['records']['secret'], $aad->canonicalize($plain['records']))
+        );
+
+        $encrypted['records']['id'] = 1;
+        $this->expectException(SodiumException::class);
+        $late->decryptManyRows($encrypted);
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function testResetPreservesExplicitAAD(): void
+    {
+        $rows = (new EncryptedMultiRows(self::createBoringEngine(), autoBindContext: true))
+            ->addTextField('records', 'secret', 'tenant_id')
+            ->setPrimaryKeyColumnName('records', 'id');
+        $row = $rows->getEncryptedRowObjectForTable('records');
+        $this->assertSame(['tenant_id', 'id'], $row->getAADSource('secret')->getFieldNames());
+
+        $rows->setAutoBindContext(false)->setPrimaryKeyColumnName('records', null);
+        $this->assertEquals(AAD::field('tenant_id'), $row->getAADSource('secret'));
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function testLateAutomaticBindingAppliesToJsonAndExistingSources(): void
+    {
+        $map = (new JsonFieldMap())->addTextField(['token']);
+        $rows = (new EncryptedMultiRows(self::createBoringEngine()))
+            ->addOptionalJsonField('records', 'payload', $map, new AAD(['tenant_id'], ['v1']))
+            ->setPrimaryKeyColumnName('records', 'id')
+            ->setAutoBindContext(true);
+        $row = $rows->getEncryptedRowObjectForTable('records');
+        $this->assertSame(['v1', 'table=records;field=payload'], $row->getAADSource('payload')->getLiterals());
+        $plain = ['id' => 1, 'tenant_id' => 'a', 'payload' => ['token' => 'message']];
+        $encrypted = $row->encryptRow($plain);
+        $this->assertSame($plain, $row->decryptRow($encrypted));
+
+        $encrypted['id'] = 2;
+        $this->expectException(InvalidCiphertextException::class);
+        $row->decryptRow($encrypted);
+    }
+
+    /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testAutoBind(CipherSweet $engine): void

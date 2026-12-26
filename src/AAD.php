@@ -2,7 +2,9 @@
 declare(strict_types=1);
 namespace ParagonIE\CipherSweet;
 
+use ParagonIE\CipherSweet\Exception\InvalidAADException;
 use ParagonIE\ConstantTime\Binary;
+use SensitiveParameter;
 
 /**
  * Defines an interface for combining multiple plaintext fields into the AAD
@@ -37,30 +39,25 @@ class AAD
      *
      * @param array $plaintextRow
      * @return string
+     * @throws InvalidAADException if a referenced column is missing or empty
      */
-    public function canonicalize(array $plaintextRow = []): string
+    public function canonicalize(#[SensitiveParameter] array $plaintextRow = []): string
     {
-        if ($this->legacy) {
-            if (count($this->fieldNames) === 0 && count($this->literals) === 0) {
-                return '';
+        $count = count($this->fieldNames) + count($this->literals);
+        if ($this->legacy && $count <= 1) {
+            if ($this->fieldNames !== []) {
+                return self::fieldValue($plaintextRow, array_values($this->fieldNames)[0]);
             }
-            // Old behavior, only one value, so we just return that:
-            if (count($this->fieldNames) === 1) {
-                $fieldName = array_values($this->fieldNames)[0];
-                return (string) $plaintextRow[$fieldName];
-            } elseif (count($this->literals) === 1) {
-                return (string) array_values($this->literals)[0];
-            }
+            return (string) (array_values($this->literals)[0] ?? '');
         }
+
         // We assume field names and literal AAD values are not sensitive
         // and can therefore be sorted without worry of side-channel leaks
         sort($this->fieldNames);
         sort($this->literals);
 
-        $encoded = '';
         // First 8 bytes: number of pieces total
-        $count = count($this->fieldNames) + count($this->literals);
-        $encoded .= self::le64($count);
+        $encoded = self::le64($count);
 
         // Next 8 bytes: number of fields
         $count = count($this->fieldNames);
@@ -76,7 +73,7 @@ class AAD
             $encoded .= self::le64(Binary::safeStrlen($fieldName));
             $encoded .= $fieldName;
 
-            $fieldValue = (string) ($plaintextRow[$fieldName] ?? '');
+            $fieldValue = self::fieldValue($plaintextRow, $fieldName);
             $encoded .= self::le64(Binary::safeStrlen($fieldValue));
             $encoded .= $fieldValue;
         }
@@ -98,15 +95,14 @@ class AAD
      *
      * @param array $row
      * @return self
+     * @throws InvalidAADException
      */
-    public function getCollapsed(array $row): self
+    public function getCollapsed(#[SensitiveParameter] array $row): self
     {
         $clone = new AAD([], $this->literals);
         sort($this->fieldNames);
         foreach ($this->fieldNames as $fieldName) {
-            if (array_key_exists($fieldName, $row)) {
-                $clone->addLiteral((string) $row[$fieldName]);
-            }
+            $clone->addLiteral(self::fieldValue($row, $fieldName));
         }
         sort($clone->literals);
         return $clone;
@@ -181,6 +177,23 @@ class AAD
             return new AAD([], [], true);
         }
         return new AAD([], [$input], true);
+    }
+
+    /**
+     * @throws InvalidAADException
+     */
+    private static function fieldValue(
+        #[SensitiveParameter] array $row,
+        string $fieldName
+    ): string {
+        if (!array_key_exists($fieldName, $row)) {
+            throw new InvalidAADException('Missing AAD source column: ' . $fieldName);
+        }
+        $value = $row[$fieldName];
+        if (!is_scalar($value) || (string) $value === '') {
+            throw new InvalidAADException('Expected a non-empty scalar for AAD source column: ' . $fieldName);
+        }
+        return (string) $value;
     }
 
     private static function le64(int $length): string

@@ -1,7 +1,9 @@
 <?php
 namespace ParagonIE\CipherSweet\Tests;
 
+use Exception;
 use JsonException;
+use ParagonIE\CipherSweet\AAD;
 use ParagonIE\CipherSweet\Backend\BoringCrypto;
 use ParagonIE\CipherSweet\CipherSweet;
 use ParagonIE\CipherSweet\EncryptedJsonField;
@@ -9,6 +11,7 @@ use ParagonIE\CipherSweet\EncryptedMultiRows;
 use ParagonIE\CipherSweet\Exception\ArrayKeyException;
 use ParagonIE\CipherSweet\Exception\CipherSweetException;
 use ParagonIE\CipherSweet\Exception\CryptoOperationException;
+use ParagonIE\CipherSweet\Exception\InvalidAADException;
 use ParagonIE\CipherSweet\Exception\InvalidCiphertextException;
 use ParagonIE\CipherSweet\Exception\JsonMapException;
 use ParagonIE\CipherSweet\JsonFieldMap;
@@ -16,6 +19,7 @@ use ParagonIE\CipherSweet\KeyProvider\StringProvider;
 use ParagonIE\ConstantTime\Hex;
 use PHPUnit\Framework\Attributes\BeforeClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use SodiumException;
 
@@ -51,6 +55,7 @@ class EncryptedJsonFieldTest extends TestCase
      *
      * @throws ArrayKeyException
      * @throws CryptoOperationException
+     * @throws Exception
      */
     #[BeforeClass]
     public function before()
@@ -62,6 +67,9 @@ class EncryptedJsonFieldTest extends TestCase
         $this->boringRandom = $this->createBoringEngine();
     }
 
+    /**
+     * @throws Exception
+     */
     public static function engineProvider(): array
     {
 
@@ -80,6 +88,7 @@ class EncryptedJsonFieldTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testDeriveKey(CipherSweet $engine)
@@ -114,6 +123,7 @@ class EncryptedJsonFieldTest extends TestCase
      * @throws CipherSweetException
      * @throws JsonMapException
      * @throws SodiumException
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testFieldEncryption(CipherSweet $engine)
@@ -158,6 +168,7 @@ class EncryptedJsonFieldTest extends TestCase
      *
      * @throws CipherSweetException
      * @throws CryptoOperationException
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testEncryptWithAAD(CipherSweet $engine)
@@ -186,6 +197,7 @@ class EncryptedJsonFieldTest extends TestCase
      *
      * @throws CipherSweetException
      * @throws CryptoOperationException
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testStrictMode(CipherSweet $engine)
@@ -232,6 +244,7 @@ class EncryptedJsonFieldTest extends TestCase
      * @throws CryptoOperationException
      * @throws JsonMapException
      * @throws SodiumException
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testUnhappyPath(CipherSweet $engine)
@@ -266,6 +279,9 @@ class EncryptedJsonFieldTest extends TestCase
         $this->fail("Expected exception was not thrown");
     }
 
+    /**
+     * @throws Exception
+     */
     private function getDummyPlaintext()
     {
         return [
@@ -311,6 +327,26 @@ class EncryptedJsonFieldTest extends TestCase
         } catch (InvalidCiphertextException $exception) {
             self::assertInstanceOf(\SodiumException::class, $exception->getPrevious());
             throw $exception;
+        }
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    /**
+     * @throws Exception
+     */
+    public function testDirectJsonRejectsUnresolvedAAD(bool $encrypt): void
+    {
+        $engine = new CipherSweet(new StringProvider(str_repeat('K', 32)), new BoringCrypto());
+        $map = (new JsonFieldMap())->addTextField(['secret']);
+        $json = EncryptedJsonField::create($engine, $map, 'records', 'payload');
+        $aad = new AAD(['tenant_id']);
+
+        $this->expectException(InvalidAADException::class);
+        if ($encrypt) {
+            $json->encryptJson(['secret' => 'message'], $aad);
+        } else {
+            $json->decryptJson('{"secret":null}', $aad);
         }
     }
 }

@@ -6,7 +6,8 @@ use ParagonIE\CipherSweet\Contract\BackendInterface;
 use ParagonIE\CipherSweet\Exception\{
     CipherSweetException,
     CryptoOperationException,
-    FilesystemException
+    FilesystemException,
+    InvalidAADException
 };
 use ParagonIE\ConstantTime\Binary;
 use SodiumException;
@@ -67,6 +68,18 @@ class EncryptedFile
     }
 
     /**
+     * Reject column references before opening or writing the output, including in-place operations.
+     *
+     * @throws InvalidAADException
+     */
+    private static function assertLiteralAAD(?AAD $aad): void
+    {
+        if ($aad !== null && $aad->getFieldNames() !== []) {
+            throw new InvalidAADException('File and stream AAD must contain only literals');
+        }
+    }
+
+    /**
      * Decrypts a file. Uses the KeyProvider.
      *
      * @param string $inputFile
@@ -80,6 +93,7 @@ class EncryptedFile
      */
     public function decryptFile(string $inputFile, string $outputFile, ?AAD $aad = null): bool
     {
+        self::assertLiteralAAD($aad);
         if (\realpath($inputFile) === \realpath($outputFile)) {
             $inputRealStream = $this->getStreamForFile($inputFile, 'rb');
             $inputStream = $this->copyStreamToTemp($inputRealStream);
@@ -113,6 +127,7 @@ class EncryptedFile
         string $password,
         ?AAD $aad = null
     ): bool {
+        self::assertLiteralAAD($aad);
         if (\realpath($inputFile) === \realpath($outputFile)) {
             $inputRealStream = $this->getStreamForFile($inputFile, 'rb');
             $inputStream = $this->copyStreamToTemp($inputRealStream);
@@ -147,6 +162,7 @@ class EncryptedFile
      */
     public function decryptStream($inputFP, $outputFP, ?AAD $aad = null): bool
     {
+        self::assertLiteralAAD($aad);
         $key = $this->engine->getFieldSymmetricKey(
             Constants::FILE_TABLE,
             Constants::FILE_COLUMN
@@ -175,6 +191,7 @@ class EncryptedFile
         string $password,
         ?AAD $aad = null
     ): bool {
+        self::assertLiteralAAD($aad);
         $backend = $this->engine->getBackend();
         $salt = $this->getSaltFromStream($inputFP);
         $key = $backend->deriveKeyFromPassword($password, $salt);
@@ -201,6 +218,7 @@ class EncryptedFile
      */
     public function encryptFile(string $inputFile, string $outputFile, ?AAD $aad = null): bool
     {
+        self::assertLiteralAAD($aad);
         if (\realpath($inputFile) === \realpath($outputFile)) {
             $inputRealStream = $this->getStreamForFile($inputFile, 'rb');
             $inputStream = $this->copyStreamToTemp($inputRealStream);
@@ -235,6 +253,7 @@ class EncryptedFile
         string $password,
         ?AAD $aad = null
     ): bool {
+        self::assertLiteralAAD($aad);
         if (\realpath($inputFile) === \realpath($outputFile)) {
             $inputRealStream = $this->getStreamForFile($inputFile, 'rb');
             $inputStream = $this->copyStreamToTemp($inputRealStream);
@@ -269,6 +288,7 @@ class EncryptedFile
      */
     public function encryptStream($inputFP, $outputFP, ?AAD $aad = null): bool
     {
+        self::assertLiteralAAD($aad);
         $key = $this->engine->getFieldSymmetricKey(
             Constants::FILE_TABLE,
             Constants::FILE_COLUMN
@@ -300,6 +320,7 @@ class EncryptedFile
         string $password,
         ?AAD $aad = null
     ): bool {
+        self::assertLiteralAAD($aad);
         $salt = '';
         try {
             // Do not generate a dummy salt!

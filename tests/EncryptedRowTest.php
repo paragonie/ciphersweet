@@ -1,6 +1,7 @@
 <?php
 namespace ParagonIE\CipherSweet\Tests;
 
+use Exception;
 use ParagonIE\CipherSweet\Backend\{
     BoringCrypto,
     FIPSCrypto,
@@ -26,6 +27,7 @@ use ParagonIE\CipherSweet\Transformation\LastFourDigits;
 use ParagonIE\ConstantTime\Binary;
 use PHPUnit\Framework\Attributes\BeforeClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use ParagonIE\CipherSweet\Tests\Transformation\FirstInitialLastName;
 use Random\RandomException;
@@ -72,6 +74,7 @@ class EncryptedRowTest extends TestCase
     /**
      * @before
      * @throws CryptoOperationException
+     * @throws Exception
      */
     #[BeforeClass]
     public function before(): void
@@ -88,6 +91,7 @@ class EncryptedRowTest extends TestCase
     /**
      * @throws CryptoOperationException
      * @throws RandomException
+     * @throws Exception
      */
     public function testConstructorDefaults(): void
     {
@@ -106,6 +110,7 @@ class EncryptedRowTest extends TestCase
      * @throws CipherSweetException
      * @throws CryptoOperationException
      * @throws RandomException
+     * @throws Exception
      */
     public function testCompoundIndexFactoryDefaults(): void
     {
@@ -129,6 +134,7 @@ class EncryptedRowTest extends TestCase
      * @throws CipherSweetException
      * @throws CryptoOperationException
      * @throws RandomException
+     * @throws Exception
      */
     public function testCompoundIndexFactoryConfiguration(): void
     {
@@ -151,6 +157,9 @@ class EncryptedRowTest extends TestCase
         $this->assertSame(['configured' => $slow, 'fast' => $fast], $row->getCompoundIndexObjects());
     }
 
+    /**
+     * @throws Exception
+     */
     public function testConstructor(): void
     {
         if (empty($this->brngEngine)) {
@@ -169,6 +178,7 @@ class EncryptedRowTest extends TestCase
      * @throws CryptoOperationException
      * @throws InvalidCiphertextException
      * @throws SodiumException
+     * @throws Exception
      */
     public function testSimpleEncrypt(): void
     {
@@ -213,6 +223,7 @@ class EncryptedRowTest extends TestCase
      * @throws ArrayKeyException
      * @throws CryptoOperationException
      * @throws SodiumException
+     * @throws Exception
      */
     public function testEncryptWithAAD(): void
     {
@@ -317,6 +328,7 @@ class EncryptedRowTest extends TestCase
      * @throws BlindIndexNotFoundException
      * @throws CryptoOperationException
      * @throws SodiumException
+     * @throws Exception
      */
     public function testGetIndexFromPartialInfo(): void
     {
@@ -357,6 +369,7 @@ class EncryptedRowTest extends TestCase
      * @throws CryptoOperationException
      * @throws ArrayKeyException
      * @throws SodiumException
+     * @throws Exception
      */
     public function testGetAllIndexes(): void
     {
@@ -388,6 +401,7 @@ class EncryptedRowTest extends TestCase
      * @throws CryptoOperationException
      * @throws ArrayKeyException
      * @throws SodiumException
+     * @throws Exception
      */
     public function testGetAllIndexesFlat(): void
     {
@@ -421,6 +435,7 @@ class EncryptedRowTest extends TestCase
      * @throws CipherSweetException
      * @throws CryptoOperationException
      * @throws SodiumException
+     * @throws Exception
      */
     public function testEncrypt(): void
     {
@@ -454,6 +469,7 @@ class EncryptedRowTest extends TestCase
      * @throws CryptoOperationException
      * @throws CipherSweetException
      * @throws SodiumException
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testPrepareForStorage(CipherSweet $engine): void
@@ -517,6 +533,7 @@ class EncryptedRowTest extends TestCase
      * @param bool $fast
      *
      * @return EncryptedRow
+     * @throws Exception
      */
     public function getExampleRow(
         CipherSweet $backend,
@@ -555,6 +572,7 @@ class EncryptedRowTest extends TestCase
      * @throws CryptoOperationException
      * @throws BlindIndexNotFoundException
      * @throws SodiumException
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testRowTransform(CipherSweet $engine): void
@@ -598,6 +616,9 @@ class EncryptedRowTest extends TestCase
         );
     }
 
+    /**
+     * @throws Exception
+     */
     public static function engineProvider(): array
     {
 
@@ -620,6 +641,7 @@ class EncryptedRowTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testJsonField(CipherSweet $engine): void
@@ -647,6 +669,7 @@ class EncryptedRowTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testFieldsAreNotSwappable(CipherSweet $engine): void
@@ -679,6 +702,7 @@ class EncryptedRowTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function tesOptionalFields(CipherSweet $engine): void
@@ -703,6 +727,7 @@ class EncryptedRowTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testGuardrailAgainstUnrecoverableData(CipherSweet $engine): void
@@ -716,7 +741,96 @@ class EncryptedRowTest extends TestCase
     }
 
     /**
+     * @throws Exception
+     */
+    #[TestWith([[]])]
+    #[TestWith([['tenant_id' => null]])]
+    #[TestWith([['tenant_id' => false]])]
+    #[TestWith([['tenant_id' => '']])]
+    #[TestWith([['tenant_id' => []]])]
+    public function testRowRejectsInvalidAADSource(array $context): void
+    {
+        $row = (new EncryptedRow(self::createBoringEngine(), 'records'))
+            ->addTextField('secret', new AAD(['id', 'tenant_id']));
+        $plain = ['id' => 1, 'secret' => 'message'];
+        $encrypted = $row->encryptRow($plain + ['tenant_id' => 0]);
+        unset($encrypted['tenant_id']);
+
+        try {
+            $row->encryptRow($plain + $context);
+            $this->fail('Encryption accepted an invalid AAD source');
+        } catch (InvalidAADException $e) {
+            $this->assertStringContainsString('tenant_id', $e->getMessage());
+        }
+        $this->expectException(InvalidAADException::class);
+        $row->decryptRow($encrypted + $context);
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function testConfiguredPrimaryKeyBindsTextFields(): void
+    {
+        $row = (new EncryptedRow(self::createBoringEngine(), 'records'))
+            ->addTextField('secret')
+            ->setPrimaryKeyColumnName('id');
+        $plain = ['id' => 1, 'secret' => 'message'];
+        $encrypted = $row->encryptRow($plain);
+        $this->assertSame($plain, $row->decryptRow($encrypted));
+
+        $encrypted['id'] = 2;
+        $this->expectException(SodiumException::class);
+        $row->decryptRow($encrypted);
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function testExplicitPrimaryKeySourceKeepsLegacyEncoding(): void
+    {
+        $row = (new EncryptedRow(self::createBoringEngine(), 'records'))
+            ->setPrimaryKeyColumnName('id')
+            ->addTextField('secret', 'id');
+        $this->assertSame(
+            '42',
+            $row->getAADSource('secret')
+                ->canonicalize(['id' => 42])
+        );
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function testLatePrimaryKeyBinding(): void
+    {
+        $row = (new EncryptedRow(self::createBoringEngine(), 'records'))
+            ->addField('secret', aadSource: 'tenant_id', autoBindContext: true)
+            ->setPrimaryKeyColumnName('id');
+        $this->assertSame(['tenant_id', 'id'], $row->getAADSource('secret')->getFieldNames());
+
+        $row->setPrimaryKeyColumnName('record_id');
+        $this->assertSame(['tenant_id', 'record_id'], $row->getAADSource('secret')->getFieldNames());
+        $row->setPrimaryKeyColumnName(null);
+        $this->expectException(InvalidAADException::class);
+        $row->encryptRow(['tenant_id' => 1, 'secret' => 'message']);
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function testEncryptedPrimaryKeyIsRejectedEvenWhenPresent(): void
+    {
+        $row = (new EncryptedRow(self::createBoringEngine(), 'records'))
+            ->addTextField('id')
+            ->setPrimaryKeyColumnName('id');
+
+        $this->expectException(CipherSweetException::class);
+        $row->encryptRow(['id' => '1']);
+    }
+
+    /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testThrowsIfPrimaryKeyMisconfigured(CipherSweet $engine): void
@@ -733,6 +847,7 @@ class EncryptedRowTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testAadIsPopulated(CipherSweet $engine): void
@@ -748,6 +863,7 @@ class EncryptedRowTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testOptionalFieldsMisconfigured(CipherSweet $engine): void
@@ -780,6 +896,7 @@ class EncryptedRowTest extends TestCase
 
     /**
      * @dataProvider engineProvider
+     * @throws Exception
      */
     #[DataProvider("engineProvider")]
     public function testEncryptedRowWithEnums(CipherSweet $engine): void
