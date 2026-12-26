@@ -139,6 +139,7 @@ class EncryptedJsonField
      */
     public function decryptJson(string $encoded, string|AAD $aad = ''): array
     {
+        $aad = AAD::literal($aad)->canonicalize();
         $field = \json_decode($encoded, true);
         if (!\is_array($field)) {
             throw new CipherSweetException("Could not decode JSON");
@@ -171,6 +172,7 @@ class EncryptedJsonField
      */
     public function encryptJson(array $field, string|AAD $aad = ''): string
     {
+        $aad = AAD::literal($aad)->canonicalize();
         /**
          * @var array{flat: string, path: array, type: string} $mapped
          */
@@ -218,7 +220,7 @@ class EncryptedJsonField
      * @param array<array-key, mixed|array> &$field
      * @param array<array-key, int|string> $path
      * @param string $type
-     * @param string|AAD $aad
+     * @param string $aad
      * @return void
      *
      * @throws CipherSweetException
@@ -232,7 +234,7 @@ class EncryptedJsonField
         array &$field,
         array $path,
         string $type,
-        string|AAD $aad = ''
+        string $aad = ''
     ): void {
         // Walk down the path
         $curr = &$field;
@@ -249,7 +251,7 @@ class EncryptedJsonField
         if (\is_null($curr)) {
             return;
         }
-        $decrypted = $this->backend->decrypt($curr, $derivedKey, AAD::literal($aad)->canonicalize());
+        $decrypted = $this->backend->decrypt($curr, $derivedKey, $aad);
         $curr = $this->convertFromString($decrypted, $type);
     }
 
@@ -258,7 +260,7 @@ class EncryptedJsonField
      * @param array<array-key, mixed|array> &$field
      * @param array<array-key, int|string> $path
      * @param string $type
-     * @param string|AAD $aad
+     * @param string $aad
      * @return void
      *
      * @throws CipherSweetException
@@ -272,7 +274,7 @@ class EncryptedJsonField
         array &$field,
         array $path,
         string $type,
-        string|AAD $aad = ''
+        string $aad = ''
     ): void {
         // Walk down the path
         $curr = &$field;
@@ -293,7 +295,7 @@ class EncryptedJsonField
         $curr = $this->backend->encrypt(
             $this->convertToString($curr, $type),
             $derivedKey,
-            AAD::literal($aad)->canonicalize()
+            $aad
         );
     }
 

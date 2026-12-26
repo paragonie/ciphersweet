@@ -1,12 +1,12 @@
 <?php
 namespace ParagonIE\CipherSweet\Tests;
 
+use Exception;
 use ParagonIE\CipherSweet\AAD;
-use ParagonIE\CipherSweet\CipherSweet;
 use ParagonIE\CipherSweet\EncryptedFile;
 use ParagonIE\CipherSweet\Exception\CipherSweetException;
 use ParagonIE\CipherSweet\Exception\CryptoOperationException;
-use ParagonIE\CipherSweet\Exception\FilesystemException;
+use ParagonIE\CipherSweet\Exception\InvalidAADException;
 use ParagonIE\ConstantTime\Binary;
 use ParagonIE\ConstantTime\Hex;
 use PHPUnit\Framework\Attributes\BeforeClass;
@@ -21,6 +21,8 @@ use Random\RandomException;
 class EncryptedFileTest extends TestCase
 {
     use CreatesEngines;
+
+    private ?string $tempFile = null;
 
     /** @var EncryptedFile $brng */
     private $brng;
@@ -51,20 +53,15 @@ class EncryptedFileTest extends TestCase
         );
     }
 
-    /**
-     * @afterClass
-     */
-    public function afterClass()
+    protected function tearDown(): void
     {
-        if (file_exists(__DIR__ . '/scratch.txt')) {
-            unlink(__DIR__ . '/scratch.txt');
+        if ($this->tempFile !== null) {
+            unlink($this->tempFile);
         }
     }
 
     /**
-     * @throws CryptoOperationException
-     * @throws FilesystemException
-     * @throws \SodiumException
+     * @throws Exception
      */
     public function testFipsEncryptStream()
     {
@@ -105,9 +102,7 @@ class EncryptedFileTest extends TestCase
     }
 
     /**
-     * @throws CryptoOperationException
-     * @throws FilesystemException
-     * @throws \SodiumException
+     * @throws Exception
      */
     public function testFipsPasswordEncryptStream()
     {
@@ -149,9 +144,7 @@ class EncryptedFileTest extends TestCase
     }
 
     /**
-     * @throws CryptoOperationException
-     * @throws FilesystemException
-     * @throws \SodiumException
+     * @throws Exception
      */
     public function testModernEncryptStream()
     {
@@ -192,9 +185,7 @@ class EncryptedFileTest extends TestCase
     }
 
     /**
-     * @throws CryptoOperationException
-     * @throws FilesystemException
-     * @throws \SodiumException
+     * @throws Exception
      */
     public function testModernPasswordEncryptStream(): void
     {
@@ -240,9 +231,7 @@ class EncryptedFileTest extends TestCase
     }
 
     /**
-     * @throws CryptoOperationException
-     * @throws FilesystemException
-     * @throws \SodiumException
+     * @throws Exception
      */
     public function testBoringEncryptStream()
     {
@@ -283,9 +272,7 @@ class EncryptedFileTest extends TestCase
     }
 
     /**
-     * @throws CryptoOperationException
-     * @throws FilesystemException
-     * @throws \SodiumException
+     * @throws Exception
      */
     public function testBoringPasswordEncryptStream()
     {
@@ -358,6 +345,7 @@ class EncryptedFileTest extends TestCase
 
     /**
      * @dataProvider encryptedFileProvider
+     * @throws Exception
      */
     #[DataProvider("encryptedFileProvider")]
     public function testEncryptedFileWithAAD(EncryptedFile $encFile): void
@@ -387,15 +375,53 @@ class EncryptedFileTest extends TestCase
     }
 
     /**
-     * @throws CryptoOperationException
-     * @throws FilesystemException
+     * @throws Exception
+     */
+    #[DataProvider('encryptedFileProvider')]
+    public function testStreamsRejectUnresolvedAAD(EncryptedFile $file): void
+    {
+        $input = $file->getStreamForFile();
+        $output = $file->getStreamForFile();
+        fwrite($input, 'message');
+        $aad = new AAD(['tenant_id']);
+        try {
+            $file->encryptStream($input, $output, $aad);
+            $this->fail('Encryption accepted an AAD column without a row');
+        } catch (InvalidAADException) {
+            $this->assertSame(0, fstat($output)['size']);
+        }
+
+        $file->encryptStream($input, $output);
+        $this->expectException(InvalidAADException::class);
+        $file->decryptStream($output, $file->getStreamForFile(), $aad);
+    }
+
+    /**
+     * @throws Exception
+     */
+    public function testInvalidAADLeavesFileIntact(): void
+    {
+        $file = new EncryptedFile(self::createBoringEngine());
+        $path = $this->tempFile = tempnam(sys_get_temp_dir(), 'ciphersweet');
+        file_put_contents($path, 'message');
+
+        $this->expectException(InvalidAADException::class);
+        try {
+            $file->encryptFile($path, $path, AAD::field('tenant_id'));
+        } finally {
+            $this->assertSame('message', file_get_contents($path));
+        }
+    }
+
+    /**
+     * @throws Exception
      */
     public function testEncryptedSameFile()
     {
         if (empty($this->fips)) {
             $this->before();
         }
-        $path = __DIR__ . '/scratch.txt';
+        $path = $this->tempFile = tempnam(sys_get_temp_dir(), 'ciphersweet');
         $message = "Paragon Initiative Enterprises\n" . \random_bytes(256);
         \file_put_contents($path, $message);
 

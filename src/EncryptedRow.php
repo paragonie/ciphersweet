@@ -55,6 +55,11 @@ class EncryptedRow
      */
     protected array $aadSourceField = [];
 
+    /** @var array<string, true> Fields explicitly requiring primary key binding via addField(). */
+    private array $requirePrimaryKey = [];
+
+    private bool $autoBindContext = false;
+
     /**
      * @var array<string, array<string, BlindIndex>> $blindIndexes
      */
@@ -112,6 +117,7 @@ class EncryptedRow
      * @param string $fieldName
      * @param string $type
      * @param string|AAD $aadSource Field name to source AAD from
+     * @param bool $autoBindContext Require a primary key to be configured before use
      * @return static
      */
     public function addField(
@@ -121,14 +127,12 @@ class EncryptedRow
         bool $autoBindContext = false
     ): static {
         $this->fieldsToEncrypt[$fieldName] = $type;
-        // If we set a primary key column name, we bind it to that field's value:
         if ($autoBindContext) {
-            if (!is_null($this->primaryKeyColumnName)) {
-                $aadSource = AAD::field($aadSource)
-                    ->merge(AAD::field($this->primaryKeyColumnName));
-            }
-            $this->aadSourceField[$fieldName] = AAD::field($aadSource);
-        } elseif ($aadSource !== '') {
+            $this->requirePrimaryKey[$fieldName] = true;
+        } else {
+            unset($this->requirePrimaryKey[$fieldName]);
+        }
+        if ($aadSource !== '') {
             $this->aadSourceField[$fieldName] = AAD::field($aadSource);
         }
         return $this;
@@ -952,10 +956,8 @@ class EncryptedRow
      */
     public function getAADSource(string $fieldName): AAD|string
     {
-        if (!array_key_exists($fieldName, $this->aadSourceField)) {
-            throw new CipherSweetException('Source field not found for field: ' . $fieldName);
-        }
-        return $this->aadSourceField[$fieldName];
+        return $this->getEffectiveAAD($fieldName)
+            ?? throw new CipherSweetException('Source field not found for field: ' . $fieldName);
     }
 
     /**
@@ -1011,8 +1013,17 @@ class EncryptedRow
     }
 
     /**
-     * @param ?string $columnName
-     * @return self
+     * Bind all registered fields to the table, field name and any configured primary key.
+     */
+    public function setAutoBindContext(bool $autoBindContext = false): self
+    {
+        $this->autoBindContext = $autoBindContext;
+        return $this;
+    }
+
+    /**
+     * Bind every encrypted field to this plaintext column, regardless of registration order.
+     * Passing null removes the automatic primary key binding.
      */
     public function setPrimaryKeyColumnName(?string $columnName = null): self
     {
@@ -1106,6 +1117,36 @@ class EncryptedRow
     }
 
     /**
+     * Derive automatic context from the current configuration without changing explicit AAD.
+     */
+    private function getEffectiveAAD(string $field): ?AAD
+    {
+        $source = $this->aadSourceField[$field] ?? null;
+        if (!isset($this->fieldsToEncrypt[$field])) {
+            return $source;
+        }
+
+        $primaryKey = $this->primaryKeyColumnName;
+        if (!$this->autoBindContext) {
+            if ($primaryKey === null) {
+                return $source;
+            }
+            // Preserve the legacy encoding when this column was already the explicit source.
+            if (!isset($this->requirePrimaryKey[$field])
+                && in_array($primaryKey, $source?->getFieldNames() ?? [], true)
+            ) {
+                return $source;
+            }
+        }
+
+        $context = new AAD($primaryKey === null ? [] : [$primaryKey]);
+        if ($this->autoBindContext) {
+            $context->addLiteral('table=' . $this->tableName . ';field=' . $field);
+        }
+        return $source?->merge($context) ?? $context;
+    }
+
+    /**
      * Canonicalize the AAD as a string OR return an empty string.
      *
      * @param string $field
@@ -1113,18 +1154,19 @@ class EncryptedRow
      * @return string
      * @throws InvalidAADException
      */
-    protected function canonicalizeAADForField(string $field, array $row): string
+    protected function canonicalizeAADForField(string $field, #[\SensitiveParameter] array $row): string
     {
-        if (!array_key_exists($field, $this->aadSourceField)) {
+        $aad = $this->getEffectiveAAD($field);
+        if ($aad === null) {
             return '';
         }
         if (array_intersect(
             array_keys($this->fieldsToEncrypt),
-            $this->aadSourceField[$field]->getFieldNames()
+            $aad->getFieldNames()
         )) {
             throw new InvalidAADException('Cannot use encrypted field as AAD - field: ' . $field);
         }
-        return $this->aadSourceField[$field]->canonicalize($row);
+        return $aad->canonicalize($row);
     }
 
     /**
@@ -1140,19 +1182,17 @@ class EncryptedRow
         #[\SensitiveParameter]
         array $row
     ): void {
-        if (is_null($this->primaryKeyColumnName)) {
-            // Nothing to do here!
+        if ($this->primaryKeyColumnName === null) {
+            if ($this->requirePrimaryKey !== []) {
+                throw new InvalidAADException('Automatic primary key binding requires a primary key column');
+            }
             return;
         }
-        if (!array_key_exists($this->primaryKeyColumnName, $row)) {
-            throw new CipherSweetException(
-                'EncryptedRow is configured with a primary key name, so it must be pre-populated on inserts'
-            );
+        if ($this->primaryKeyColumnName === '' || !array_key_exists($this->primaryKeyColumnName, $row)) {
+            throw new InvalidAADException('The configured primary key column must be present in the row');
         }
-        if (in_array($this->primaryKeyColumnName, $this->fieldsToEncrypt, true)) {
-            throw new CipherSweetException(
-                'Primary key must bot be encrypted'
-            );
+        if (array_key_exists($this->primaryKeyColumnName, $this->fieldsToEncrypt)) {
+            throw new InvalidAADException('Primary key must not be encrypted');
         }
     }
 

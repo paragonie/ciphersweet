@@ -68,7 +68,8 @@ class EncryptedMultiRows
         if (\array_key_exists($tableName, $this->tables)) {
             throw new CipherSweetException('Table already exists');
         }
-        $this->tables[$tableName] = new EncryptedRow($this->engine, $tableName);
+        $this->tables[$tableName] = (new EncryptedRow($this->engine, $tableName))
+            ->setAutoBindContext($this->autoBindContext);
         return $this;
     }
 
@@ -83,16 +84,8 @@ class EncryptedMultiRows
         string $type = Constants::TYPE_TEXT,
         string|AAD $aadSource = ''
     ): static {
-        if ($this->autoBindContext) {
-            // We automatically bind every field to the table and column name
-            if ($aadSource === '') {
-                $aadSource = new AAD();
-            }
-            $aadSource = AAD::field($aadSource)
-                ->merge(AAD::literal('table=' . $tableName . ';field=' . $fieldName));
-        }
         $this->getEncryptedRowObjectForTable($tableName)
-            ->addField($fieldName, $type, $aadSource, $this->autoBindContext);
+            ->addField($fieldName, $type, $aadSource);
         return $this;
     }
 
@@ -164,9 +157,6 @@ class EncryptedMultiRows
     ): static {
         $this->getEncryptedRowObjectForTable($tableName)
             ->addJsonField($fieldName, $fieldMap, $aadSource, $strict);
-        if ($this->autoBindContext) {
-            $this->addField($tableName, $fieldName, Constants::TYPE_JSON, $aadSource);
-        }
         return $this;
     }
 
@@ -257,9 +247,6 @@ class EncryptedMultiRows
     ): static {
         $this->getEncryptedRowObjectForTable($tableName)
             ->addNullableJsonField($fieldName, $fieldMap, $aadSource, $strict);
-        if ($this->autoBindContext) {
-            $this->addField($tableName, $fieldName, Constants::TYPE_JSON, $aadSource);
-        }
         return $this;
     }
 
@@ -560,16 +547,21 @@ class EncryptedMultiRows
     }
 
     /**
-     * @param bool $autoBindContext
-     * @return self
+     * Toggle table and field name binding for existing and future tables.
+     * Configured primary keys and explicit AAD apply independently.
      */
     public function setAutoBindContext(bool $autoBindContext = false): self
     {
         $this->autoBindContext = $autoBindContext;
+        foreach ($this->tables as $row) {
+            $row->setAutoBindContext($autoBindContext);
+        }
         return $this;
     }
 
     /**
+     * Bind all encrypted fields in the table to its primary key, or pass null to clear it.
+     *
      * @throws CipherSweetException
      */
     public function setPrimaryKeyColumnName(string $tableName, ?string $columnName): self

@@ -8,7 +8,8 @@ use ParagonIE\CipherSweet\Exception\{
     BlindIndexNameCollisionException,
     BlindIndexNotFoundException,
     CipherSweetException,
-    CryptoOperationException
+    CryptoOperationException,
+    InvalidAADException
 };
 use ParagonIE\ConstantTime\Hex;
 use SodiumException;
@@ -102,6 +103,7 @@ class EncryptedField
      * @return array<int, string|array>
      *
      * @throws BlindIndexNotFoundException
+     * @throws InvalidAADException if AAD references a row column
      * @throws SodiumException
      */
     public function prepareForStorage(
@@ -120,8 +122,9 @@ class EncryptedField
      * Encrypt a single value, using the per-field symmetric key.
      *
      * @param string $plaintext
-     * @param string|AAD $aad   Additional authenticated data
+     * @param string|AAD $aad Literal or previously canonicalized additional authenticated data
      * @return string
+     * @throws InvalidAADException if AAD references a row column
      */
     public function encryptValue(
         #[\SensitiveParameter]
@@ -141,6 +144,8 @@ class EncryptedField
 
     /**
      * Decrypt a single value, using the per-field symmetric key.
+     *
+     * @throws InvalidAADException if AAD references a row column
      */
     public function decryptValue(
         #[\SensitiveParameter]
